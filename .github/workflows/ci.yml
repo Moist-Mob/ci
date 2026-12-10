@@ -1,0 +1,50 @@
+# This repo's own checks: lint, the scripts' tests, and the image action run on a test image.
+#
+# Public repo: pull requests from forks run here with a read-only token and no secrets, and
+# nothing here publishes or signs (`pull_request`, never `pull_request_target`).
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh tests/*.sh
+      - name: actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: Script tests
+        run: tests/scripts.sh
+
+  # The image action on the test image: build and smoke test. Not on main, where it would
+  # publish (as ghcr.io/moist-mob/ci).
+  action:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: image
+        uses: ./image
+        with:
+          context: tests/fixture
+          smoke-args: --tmpfs /data
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Published nothing
+        env:
+          TAGS: ${{ steps.image.outputs.tags }}
+        run: test -z "$TAGS"

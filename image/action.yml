@@ -1,0 +1,88 @@
+name: Image
+description: >
+  Builds the checked-out repo's image, smoke-tests it and, on main and dev, publishes it to
+  GHCR signed with cosign (keyless: the calling workflow's own identity).
+# The calling job checks the repo out first (with persist-credentials: false) and grants
+# `packages: write` and `id-token: write`. Pull requests and other branches build and
+# smoke-test only. What each step does, and why: the scripts in ../scripts.
+#
+# A composite action runs as part of the calling job, so the signature names the caller's
+# workflow (e.g. .github/workflows/build.yml@refs/heads/main).
+
+inputs:
+  context:
+    description: The docker build context.
+    default: .
+  image-name:
+    description: The image's name under ghcr.io/<owner>/ (default the repository's name).
+    default: ""
+  smoke-args:
+    description: >
+      Extra `docker run` arguments for the smoke test (e.g. `--user 1000:1000 --tmpfs /data`).
+    default: ""
+  smoke-cmd:
+    description: >
+      If set, the smoke test runs this in the image, which must exit 0, instead of waiting
+      for the HEALTHCHECK: for images that can't be healthy without their secrets.
+    default: ""
+  publish-branches:
+    description: Also publish other branches, as :branch-<name> (test images only).
+    default: "false"
+  token:
+    description: A token that can push to the package (the job's GITHUB_TOKEN).
+    required: true
+
+outputs:
+  image:
+    description: ghcr.io/<owner>/<name>
+    value: ${{ steps.meta.outputs.image }}
+  tags:
+    description: The tags published, immutable first; empty if nothing was published.
+    value: ${{ steps.meta.outputs.tags }}
+
+runs:
+  using: composite
+  steps:
+    - name: Image name and tags
+      id: meta
+      shell: bash
+      env:
+        OWNER: ${{ github.repository_owner }}
+        REPO_NAME: ${{ github.event.repository.name }}
+        EVENT: ${{ github.event_name }}
+        IMAGE_NAME: ${{ inputs.image-name }}
+        PUBLISH_BRANCHES: ${{ inputs.publish-branches }}
+      run: "$GITHUB_ACTION_PATH/../scripts/image-tags.sh"
+
+    - name: Build
+      shell: bash
+      env:
+        IMAGE: ${{ steps.meta.outputs.image }}
+        CONTEXT: ${{ inputs.context }}
+        SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      run: |
+        docker build --pull \
+          --label "org.opencontainers.image.source=$SOURCE" \
+          --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+          --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          -t "$IMAGE:ci" "$CONTEXT"
+
+    - name: Smoke test
+      shell: bash
+      env:
+        IMAGE_REF: ${{ steps.meta.outputs.image }}:ci
+        SMOKE_ARGS: ${{ inputs.smoke-args }}
+        SMOKE_CMD: ${{ inputs.smoke-cmd }}
+      run: "$GITHUB_ACTION_PATH/../scripts/image-smoke.sh"
+
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      if: steps.meta.outputs.tags != ''
+
+    - name: Push and sign
+      if: steps.meta.outputs.tags != ''
+      shell: bash
+      env:
+        IMAGE: ${{ steps.meta.outputs.image }}
+        TAGS: ${{ steps.meta.outputs.tags }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: "$GITHUB_ACTION_PATH/../scripts/image-publish.sh"

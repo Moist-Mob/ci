@@ -1,0 +1,31 @@
+name: Prune
+description: >
+  Deletes old versions of an image from GHCR, keeping what stable and dev point to, the
+  newest releases and dev builds, and everything a kept image is made of.
+# What's kept, exactly: ../scripts/prune-images.sh. The calling job grants `packages: write`.
+
+inputs:
+  image:
+    description: ghcr.io/<owner>/<name> (the image action's `image` output).
+    required: true
+  keep:
+    description: How many release and dev images to keep; 0 keeps nothing but the last half hour's (test images).
+    default: "3"
+  dry-run:
+    description: List what would be deleted, in the run's summary, and delete nothing.
+    default: "false"
+  token:
+    description: A token that can delete the package's versions (the job's GITHUB_TOKEN).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Delete old versions of the image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PRUNE_KEEP: ${{ inputs.keep }}
+        PRUNE_DRY_RUN: ${{ inputs.dry-run }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: "$GITHUB_ACTION_PATH/../scripts/prune-images.sh"

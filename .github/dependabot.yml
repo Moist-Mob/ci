@@ -1,0 +1,7 @@
+# Keeps the SHA-pinned actions current: in the workflows, and in the composite actions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: [/, /image, /prune]
+    schedule:
+      interval: weekly
