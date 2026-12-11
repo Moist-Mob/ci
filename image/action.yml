@@ -1,7 +1,7 @@
 name: Image
 description: >
-  Builds the checked-out repo's image, smoke-tests it and, on main and dev, publishes it to
-  GHCR signed with cosign (keyless: the calling workflow's own identity).
+  Builds the checked-out repo's image, smoke-tests it and, on main and the dev branch,
+  publishes it to GHCR signed with cosign (keyless: the calling workflow's own identity).
 # The calling job checks the repo out first (with persist-credentials: false) and grants
 # `packages: write` and `id-token: write`. Pull requests and other branches build and
 # smoke-test only. What each step does, and why: the scripts in ../scripts.
@@ -25,6 +25,11 @@ inputs:
       If set, the smoke test runs this in the image, which must exit 0, instead of waiting
       for the HEALTHCHECK: for images that can't be healthy without their secrets.
     default: ""
+  dev-branch:
+    description: >
+      The branch published as :dev (and :dev-<sha7>), for a repo whose dev deployment runs a
+      branch other than `dev`. Not `main`.
+    default: dev
   publish-branches:
     description: Also publish other branches, as :branch-<name> (test images only).
     default: "false"
@@ -51,6 +56,7 @@ runs:
         REPO_NAME: ${{ github.event.repository.name }}
         EVENT: ${{ github.event_name }}
         IMAGE_NAME: ${{ inputs.image-name }}
+        DEV_BRANCH: ${{ inputs.dev-branch }}
         PUBLISH_BRANCHES: ${{ inputs.publish-branches }}
       run: "$GITHUB_ACTION_PATH/../scripts/image-tags.sh"
 
