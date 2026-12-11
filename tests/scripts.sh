@@ -12,10 +12,11 @@ pass=0
 ok() { pass=$((pass + 1)); printf 'ok %d - %s\n' "$pass" "$*"; }
 fail() { printf 'FAIL - %s\n' "$*" >&2; exit 1; }
 
-# --- image-tags.sh: tags <event> <ref> [PUBLISH_BRANCHES] [ACT]
+# --- image-tags.sh: tags <event> <ref> [PUBLISH_BRANCHES] [ACT]  (DEV_BRANCH from the caller)
 tags() {
   env -i PATH="$PATH" OWNER=Moist-Mob REPO_NAME=Some-App EVENT="$1" GITHUB_REF="$2" \
     GITHUB_SHA=0123456789abcdef PUBLISH_BRANCHES="${3:-false}" ${4:+ACT=true} \
+    ${DEV_BRANCH:+DEV_BRANCH="$DEV_BRANCH"} \
     "$scripts/image-tags.sh" 2>/dev/null
 }
 today=$(date -u +%Y%m%d)
@@ -35,6 +36,11 @@ expect_tags "" pull_request refs/pull/1/merge true
 expect_tags "" push refs/tags/main
 expect_tags "" push refs/heads/main false act
 ok "image-tags.sh: main and dev publish, branches only when asked, never PRs, git tags or act"
+DEV_BRANCH=sound-requests expect_tags "dev-0123456 dev" push refs/heads/sound-requests
+DEV_BRANCH=sound-requests expect_tags "" push refs/heads/dev
+DEV_BRANCH=sound-requests expect_tags "$today-0123456 stable" push refs/heads/main
+if DEV_BRANCH=main tags push refs/heads/main >/dev/null; then fail "DEV_BRANCH=main accepted"; fi
+ok "image-tags.sh: DEV_BRANCH publishes another branch as dev, and can't be main"
 out=$(env -i PATH="$PATH" OWNER=Moist-Mob REPO_NAME=x IMAGE_NAME=Nginx EVENT=push \
   GITHUB_REF=refs/heads/main GITHUB_SHA=0123456 "$scripts/image-tags.sh" 2>/dev/null)
 grep -qx "image=ghcr.io/moist-mob/nginx" <<<"$out" || fail "IMAGE_NAME: $out"
