@@ -13,6 +13,9 @@
 #     bundle (untagged).
 # Everything else is deleted, untagged leftovers included.
 #
+# Runs for the same image may overlap (two branches building at once): a version another run
+# deleted first is skipped, not an error.
+#
 # PRUNE_KEEP=0 keeps nothing but the young: for test images. PRUNE_DRY_RUN=true lists what
 # would go and deletes nothing. GH_TOKEN needs packages: read (and write, to delete). The
 # result is appended to GITHUB_STEP_SUMMARY when set, else printed.
@@ -31,12 +34,27 @@ gh api --paginate "$api?per_page=100" | jq -s add >"$work/versions"
 
 bearer=$(curl -fsS -u "x:$GH_TOKEN" "https://ghcr.io/token?scope=repository:$pkg:pull" | jq -r .token)
 
-# children <digest>: the digests an index lists (none for a plain manifest).
+# children <digest>: the digests an index lists (none for a plain manifest, or one that's gone).
 children() {
-  curl -fsS -H "Authorization: Bearer $bearer" \
+  local code
+  code=$(curl -sS -o "$work/manifest" -w '%{http_code}' -H "Authorization: Bearer $bearer" \
     -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json" \
     -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json" \
-    "https://ghcr.io/v2/$pkg/manifests/$1" | jq -r '.manifests[]?.digest'
+    "https://ghcr.io/v2/$pkg/manifests/$1")
+  case $code in
+    200) jq -r '.manifests[]?.digest' "$work/manifest" ;;
+    404) ;;
+    *) echo "manifest $1: HTTP $code" >&2; return 1 ;;
+  esac
+}
+
+# delete <id>: deletes a version; one that's already gone is fine.
+delete() {
+  local out
+  out=$(gh api -X DELETE "$api/$1" 2>&1) && return
+  grep -q 'HTTP 404' <<<"$out" && return
+  echo "$out" >&2
+  return 1
 }
 
 # 1. The images to keep, by their tags and age.
@@ -83,6 +101,6 @@ note=""
 
 if [ "$dry_run" != true ]; then
   while IFS=$'\t' read -r id _; do
-    gh api -X DELETE "$api/$id" >/dev/null
+    delete "$id"
   done <"$work/delete"
 fi
