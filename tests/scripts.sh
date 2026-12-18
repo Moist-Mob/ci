@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests of the actions' scripts (scripts/): which runs publish what (image-tags.sh), and the
-# smoke test against real images (image-smoke.sh), and prune-images.sh against stand-ins for
+# smoke test against real images (image-smoke.sh), min-versions.sh against an image with stand-in
+# node and php, and prune-images.sh against stand-ins for
 # gh and curl. image-publish.sh needs GHCR, and isn't tested here.
 #
 #   tests/scripts.sh
@@ -97,13 +98,40 @@ if prune MANIFEST_MISSING=500; then fail "an unreadable manifest passed"; fi
 ok "prune-images.sh: other errors still fail it"
 rm -rf "$stub"
 
-# --- image-smoke.sh, against the fixture image
+# --- image-smoke.sh and min-versions.sh, against test images
 img=ci-smoke-test
-cleanup() { docker image rm -f "$img:healthy" "$img:broken" "$img:nocheck" >/dev/null 2>&1 || true; }
+cleanup() {
+  docker image rm -f "$img:healthy" "$img:broken" "$img:nocheck" "$img:versions" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 docker build -q -t "$img:healthy" "$here/fixture" >/dev/null
 docker build -q -t "$img:broken" --build-arg HEALTHY=0 "$here/fixture" >/dev/null
 printf 'FROM busybox:stable\nCMD ["sleep", "60"]\n' | docker build -q -t "$img:nocheck" - >/dev/null
+printf '%s\n' 'FROM busybox:stable' \
+  "RUN printf '#!/bin/sh\\necho 26.15.1\\n' >/bin/node && printf '#!/bin/sh\\necho -n 8.4.9\\n' >/bin/php \\" \
+  '  && chmod +x /bin/node /bin/php' | docker build -q -t "$img:versions" - >/dev/null
+minv() { # minv <file contents>: min-versions.sh on the test image (node 26.15.1, php 8.4.9)
+  printf '%s\n' "$1" >"$tmp/min-versions"
+  env -i PATH="$PATH" IMAGE_REF="$img:versions" MIN_VERSIONS="$tmp/min-versions" \
+    "$scripts/min-versions.sh" >/dev/null 2>&1
+}
+tmp=$(mktemp -d)
+minv $'# why\nnode 26.15.1  # the fix\n\nphp 8.4.9' || fail "equal versions failed"
+minv $'node 26.9.10\nphp 8.3.30' || fail "higher versions failed"
+minv 'node 25' || fail "a major version alone failed"
+ok "min-versions.sh: versions at or above the minimum pass; comments and blank lines are skipped"
+for bad in 'node 26.15.2' 'node 27.0.0' 'php 8.4.10' $'node 26.15.1\nphp 8.5'; do
+  if minv "$bad"; then fail "below a minimum passed: $bad"; fi
+done
+ok "min-versions.sh: a lower version fails (compared by number, not as text)"
+for bad in 'ruby 3.4' 'node' 'node 26.x' 'node 26.15.1 26.16' '# nothing' ''; do
+  if minv "$bad"; then fail "an unreadable file passed: $bad"; fi
+done
+if env -i PATH="$PATH" IMAGE_REF="$img:versions" MIN_VERSIONS="$tmp/none" "$scripts/min-versions.sh" >/dev/null 2>&1; then
+  fail "a missing file passed"
+fi
+rm -rf "$tmp"
+ok "min-versions.sh: unknown names, unreadable lines, an empty or missing file fail"
 smoke() { IMAGE_REF="$img:$1" SMOKE_ARGS="${2:-}" SMOKE_CMD="${3:-}" "$scripts/image-smoke.sh" >/dev/null 2>&1; }
 
 smoke healthy "--tmpfs /data" || fail "a healthy image failed"

@@ -25,6 +25,11 @@ inputs:
       If set, the smoke test runs this in the image, which must exit 0, instead of waiting
       for the HEALTHCHECK: for images that can't be healthy without their secrets.
     default: ""
+  min-versions:
+    description: >
+      A file of minimum versions (e.g. .github/min-versions; format: ../scripts/min-versions.sh):
+      the build fails if the image has an older node or php. Default: not checked.
+    default: ""
   dev-branch:
     description: >
       The branch published as :dev (and :dev-<sha7>), for a repo whose dev deployment runs a
@@ -72,6 +77,14 @@ runs:
           --label "org.opencontainers.image.revision=$GITHUB_SHA" \
           --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
           -t "$IMAGE:ci" "$CONTEXT"
+
+    - name: Minimum versions
+      if: inputs.min-versions != ''
+      shell: bash
+      env:
+        IMAGE_REF: ${{ steps.meta.outputs.image }}:ci
+        MIN_VERSIONS: ${{ inputs.min-versions }}
+      run: "$GITHUB_ACTION_PATH/../scripts/min-versions.sh"
 
     - name: Smoke test
       shell: bash
