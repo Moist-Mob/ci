@@ -1,0 +1,23 @@
+name: Minimum versions
+description: >
+  Fails if a built image has an older node or php than a file in the repo lists.
+# The image action does the same with its own min-versions input; this is for images built
+# some other way. File format: ../scripts/min-versions.sh.
+
+inputs:
+  image:
+    description: The image to check (e.g. app:ci), already built.
+    required: true
+  file:
+    description: The minimum versions file, from the repo's root.
+    default: .github/min-versions
+
+runs:
+  using: composite
+  steps:
+    - name: Check minimum versions
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image }}
+        MIN_VERSIONS: ${{ inputs.file }}
+      run: "$GITHUB_ACTION_PATH/../scripts/min-versions.sh"
